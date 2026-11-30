@@ -96,12 +96,16 @@ options:
                             hevc-10b420 x mb/offset/both geometries)
   --stress-resolution       detect each codec/profile's supported resolution
                             range (MediaCapabilities, hardware-gated) and
-                            encode+decode 5 geometric points across it, each
-                            also mirrored to its portrait twin when the
+                            encode+decode 5 geometric points across it,
+                            starting at the driver's minimum resolution,
+                            each also mirrored to its portrait twin when the
                             transposed resolution is in range (relaxed
-                            floors, like the crop cases). Without --all this
-                            runs ONLY the resolution detection + stress
-                            cases — the rest of the matrix and the
+                            floors, like the crop cases); 4:2:2/4:4:4
+                            families additionally get explicit odd-dimension
+                            points (4:2:2 odd height/even width, 4:4:4 odd
+                            width+height) at both ends of the range. Without
+                            --all this runs ONLY the resolution detection +
+                            stress cases — the rest of the matrix and the
                             comparison legs are skipped
   --resolution-map         per-codec supported-resolution map. Probe a
                             log-spaced isConfigSupported grid (per-width

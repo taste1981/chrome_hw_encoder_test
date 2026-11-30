@@ -46,7 +46,7 @@ powershell .\run-tests.ps1 --chrome "C:\path\to\chrome.exe" --exclude-hevc-rext
 | `--bitrate-mode <m>` | `constant`/`variable` for the base families (default: constant) |
 | `--min-psnr <dB>` · `--max-mae <v>` | quality floors (default: 24 dB · 9) |
 | `--all` | every family plus `--stress-resolution`, both negative-control legs and the MF comparison |
-| `--stress-resolution` | detect each codec's supported-resolution range and encode 5 geometric stress points across it (portrait-mirrored when in range); without `--all`, runs only the detection + stress cases |
+| `--stress-resolution` | detect each codec's supported-resolution range and encode 5 geometric stress points across it (starting at the driver's minimum, portrait-mirrored when in range) plus explicit odd-dimension points for 4:2:2/4:4:4 (4:4:4 odd on both axes, 4:2:2 odd height/even width) at both ends of the range; without `--all`, runs only the detection + stress cases |
 | `--resolution-map` | encode-verified per-codec supported-resolution map — probe grid, bisection-refined min/max-height curve, holes, and the encodable W×H frontier, reported in a dedicated map section; opt-in, not part of `--all` |
 | `--negative-control` | extra leg with the D3D12 VEA disabled |
 | `--l1t3-negative-control` | extra leg with the L1T3 feature gate disabled |
