@@ -142,8 +142,9 @@ options:
                             run against the real path.
   --compare-mf              third run with --enable-features=MediaFoundationVideoEncodeAccelerator
                             + --disable-features=D3D12VideoEncodeAccelerator (informational A/B:
-                            per-case status/quality/bitrate and average per-frame encode time;
-                            all Chrome instances of the D3D12 leg are killed first)
+                            per-case status/quality/bitrate and steady-state average per-frame
+                            encode time — mean output-chunk interval, first 5 intervals
+                            skipped; all Chrome instances of the D3D12 leg are killed first)
   --allow-no-hw             environment without HW encode → exit 3 instead of 1
   --log-level <n>           vmodule level for d3d12 logs (default: 2)
   --nav-timeout <s>         page load timeout            (default: 20)
