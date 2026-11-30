@@ -50,7 +50,7 @@ powershell .\run-tests.ps1 --chrome "C:\path\to\chrome.exe" --exclude-hevc-rext
 | `--resolution-map` | encode-verified per-codec supported-resolution map — probe grid, bisection-refined min/max-height curve, holes, and the encodable W×H frontier, reported in a dedicated map section; opt-in, not part of `--all` |
 | `--negative-control` | extra leg with the D3D12 VEA disabled |
 | `--l1t3-negative-control` | extra leg with the L1T3 feature gate disabled |
-| `--compare-mf` | informational MediaFoundation VEA comparison leg |
+| `--compare-mf` | informational MediaFoundation VEA A/B leg — per-case status, quality, bitrate and average per-frame encode time |
 | `--exclude-hevc-rext` · `--exclude-crop` | drop those case groups |
 | `--require-all` | any SKIP becomes FAIL |
 | `--allow-no-hw` | no hardware encode → exit 3 instead of 1 |

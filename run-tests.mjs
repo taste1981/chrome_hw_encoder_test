@@ -137,7 +137,8 @@ options:
                             D3D12VideoEncodeAcceleratorL1T3 so the -l1t3 cases
                             run against the real path.
   --compare-mf              third run with --enable-features=MediaFoundationVideoEncodeAccelerator
-                            + --disable-features=D3D12VideoEncodeAccelerator (informational A/B;
+                            + --disable-features=D3D12VideoEncodeAccelerator (informational A/B:
+                            per-case status/quality/bitrate and average per-frame encode time;
                             all Chrome instances of the D3D12 leg are killed first)
   --allow-no-hw             environment without HW encode → exit 3 instead of 1
   --log-level <n>           vmodule level for d3d12 logs (default: 2)
