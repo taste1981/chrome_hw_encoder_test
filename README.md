@@ -55,6 +55,7 @@ powershell .\run-tests.ps1 --chrome "C:\path\to\chrome.exe" --exclude-hevc-rext
 | `--require-all` | any SKIP becomes FAIL |
 | `--allow-no-hw` | no hardware encode → exit 3 instead of 1 |
 | `--disable-gpu-driver-bug-workarounds` | launch Chrome without its driver bug workarounds (off by default) |
+| `--dump-bitstream <dir>` | write each case's first keyframe — the whole stream for the `-l1t2`/`-l1t3` cases — to `<dir>\<case-id>.<codec>` (debug aid; runs are slower with it on) |
 | `--format html\|json` | report format (default: html) |
 | `--output <path>` | report path (default: `results\`) |
 
@@ -103,6 +104,13 @@ only the total bitrate), a leaky-bucket check of each operating point with a
 size per layer and the stream's rate in each of the first seconds. The ratios
 skip a 2 s warm-up, so run these cases with `--frames 300` or more to see the
 steady state.
+
+The case tables' PSNR/MAE columns show a case's single worst frame; every
+frame is decoded and compared against the source pattern. For the
+`-l1t2`/`-l1t3` cases a **quality** line backs this up: how many of the
+encoded frames were measured (a case fails unless every encoded frame was
+decoded and measured), their mean PSNR, each layer's worst frame and the
+lowest PSNR of the T0-only subset.
 
 ## Exit codes
 

@@ -127,7 +127,8 @@ options:
   --format <f>              html|json  (default: html — a self-contained
                             section-by-section page, overall status first;
                             the .json data twin is always written too)
-  --dump-bitstream <dir>    write every case's first keyframe chunk to
+  --dump-bitstream <dir>    write every case's first keyframe chunk — the
+                            whole stream for the -l1t2/-l1t3 cases — to
                             <dir>/<case-id>.<codec> (extension matches the
                             case's codec family: .h264/.hevc/.av1/.bin;
                             debug aid for inspecting the raw encoded
@@ -555,7 +556,7 @@ async function runLeg({
 
     let consoleDone = false;
     // --dump-bitstream: per-case accumulation of chunked base64 markers
-    // (__D3D12_ENC_CI_DUMP__), keyed by case id, written to <dir>/<id>.av1.
+    // (__D3D12_ENC_CI_DUMP__), keyed by case id, written to <dir>/<id>.<ext>.
     const dumpParts = new Map();
     if (opts.dumpBitstream) {
       await fs.mkdir(opts.dumpBitstream, { recursive: true });
@@ -573,6 +574,7 @@ async function runLeg({
           const idx = a[2] && a[2].value;
           const total = a[3] && a[3].value;
           const b64 = a[4] && a[4].value;
+          const frames = a[5] && a[5].value;
           if (
             opts.dumpBitstream &&
             typeof id === 'string' &&
@@ -593,7 +595,12 @@ async function runLeg({
               const buf = Buffer.concat(parts.map((p) => Buffer.from(p, 'base64')));
               fs.writeFile(path.join(opts.dumpBitstream, `${safe}.${ext}`), buf)
                 .then(() => {
-                  console.log(`dumped ${id}: ${buf.length} bytes`);
+                  console.log(
+                    `dumped ${id}: ${buf.length} bytes` +
+                      (typeof frames === 'number'
+                        ? `, ${frames} frame${frames === 1 ? '' : 's'}`
+                        : ''),
+                  );
                 })
                 .catch((e) => {
                   console.error(`dump write failed for ${id}: ${e.message}`);
