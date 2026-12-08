@@ -67,7 +67,7 @@ powershell .\run-tests.ps1 --chrome "C:\path\to\chrome.exe" --exclude-hevc-rext
 | Cropped encoding | `h264`/`hevc`/`hevc-10b420` `-crop-mb/-offset/-both` |
 | Crop from hardware decode | `h264`/`hevc`/`hevc-10b420` `-crop-hwdec` (hardware-decoded 640×480 frame, centered 480×360 crop — mirrors the Chromium webcodecs crop-encode GPU test) |
 | Scaled input | `h264`/`hevc`/`hevc-10b420` `-scale-up/-down` (input frames half/double the configured size; the accelerator must scale them) |
-| Temporal scalability | `<codec>-l1t2`, `<codec>-l1t3` |
+| Temporal scalability | `<codec>-l1t2`, `<codec>-l1t3` (plus report-only per-layer rates, see below) |
 | Dynamic frame size | `<codec>-resize` (mid-stream size changes, 105-frame schedule) |
 | Bitrate control modes | `<codec>-vbr`, `<codec>-cqp` (CBR is the base mode) |
 | Manual reference control | `<codec>-manual` |
@@ -94,6 +94,15 @@ in `results\`. `--format json` writes only the JSON.
 While the suite runs, the console prints one progress line per completed
 case — `[n/total] pct% case-id status` (comparison legs are labeled) — so a
 run never sits silent.
+
+For the `-l1t2`/`-l1t3` cases the report adds a report-only **per-layer rate**
+line: the bitrate of every operating point (layers T0..Tk) against its share
+of Chromium's default split (L1T2 60/40, L1T3 50/20/30 — WebCodecs passes
+only the total bitrate), a leaky-bucket check of each operating point with a
+1 s buffer (the D3D12 software rate controller's HRD size), the mean frame
+size per layer and the stream's rate in each of the first seconds. The ratios
+skip a 2 s warm-up, so run these cases with `--frames 300` or more to see the
+steady state.
 
 ## Exit codes
 
