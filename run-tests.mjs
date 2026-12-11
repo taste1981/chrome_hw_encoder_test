@@ -34,6 +34,8 @@ import {
 } from './lib/chrome-finder.mjs';
 import { launchChrome, CDPSession, CDPError, sleep } from './lib/cdp.mjs';
 import { startPageServer } from './lib/page-server.mjs';
+import { isSourceCapableFamily, openY4m } from './lib/y4m.mjs';
+import { ensureClip } from './lib/clips.mjs';
 import {
   analyzeStderr,
   computeVerdict,
@@ -59,7 +61,10 @@ options:
                             control modes; exact-mode probing), -manual
                             (manual reference buffer control; needs
                             --enable-experimental-web-platform-features,
-                            which the harness always passes), -gpu
+                            which the harness always passes), -manual-stress
+                            (L1T1/L1T2/L1T3 temporal-mode emulation plus
+                            non-temporal structures: max-refs ramp, all-slot
+                            round-robin, seeded random), -gpu
                             (decode-to-encode transcode on the shared-image
                             input path), -ratechange (rate-only reconfigure,
                             no reinit) and -dual (two concurrent encoders)
@@ -127,10 +132,43 @@ options:
   --format <f>              html|json  (default: html — a self-contained
                             section-by-section page, overall status first;
                             the .json data twin is always written too)
+  --source <file.y4m|name>  encode the frames of an 8-bit 4:2:0 y4m clip
+                            instead of the synthetic pattern: a local .y4m
+                            path is used as-is; a NAMED clip (camera-720p,
+                            camera-1080p, screen-720p, screen-1080p,
+                            game-720p, game-1080p) is fetched from
+                            media.xiph.org on first use (HTTP range) and
+                            cached in --clips-dir. The clip sets the
+                            resolution (--resolutions is ignored) and caps
+                            --frames; only the h264/hevc/av1 base, -l1t2,
+                            -l1t3, -keyframes, -l1t3-keyframes and -vbr
+                            families run. Frames go to the encoder as I420
+                            (BT.709, limited range). The in-page decode
+                            comparison is skipped (no regenerated source);
+                            with --dump-bitstream every case dumps its whole
+                            stream so quality can be measured offline
+                            against the clip (e.g. ffmpeg psnr)
+  --source-loop             with --source: keep --frames instead of clamping
+                            to the clip length and cycle the clip (frame i
+                            encodes clip frame i % clipFrames; loop the clip
+                            likewise in offline ffmpeg comparisons)
+  --clips-dir <dir>         cache directory for named --source clips
+                            (default: <project>\clips)
+  --source-capture          feed --source through Chrome's fake capture
+                            device (--use-file-for-fake-video-capture) and
+                            getUserMedia + MediaStreamTrackProcessor instead
+                            of the direct I420 feed: real-time capture
+                            pacing and capture timestamps reach the encoder
+                            (the file capturer loops the clip and the first
+                            frame read is not necessarily frame 0 — align
+                            offline; frame gaps are reported)
+  --content-hint <h>        WebCodecs contentHint for the matrix cases:
+                            motion|detail|text (detail/text = screen
+                            content; default: none)
   --dump-bitstream <dir>    write every case's first keyframe chunk — the
-                            whole stream for the -l1t2/-l1t3 cases — to
-                            <dir>/<case-id>.<codec> (extension matches the
-                            case's codec family: .h264/.hevc/.av1/.bin;
+                            whole stream for the -l1t2/-l1t3 and -manual
+                            cases — to <dir>/<case-id>.<codec> (extension
+                            matches the case's codec family: .h264/.hevc/.av1/.bin;
                             debug aid for inspecting the raw encoded
                             bitstream; the stream is chunked over console
                             markers, so runs are slower with it on)
@@ -184,6 +222,7 @@ export function parseArgs(argv) {
       'h264-resize,hevc-resize,av1-resize,' +
       'h264-vbr,h264-cqp,hevc-vbr,hevc-cqp,av1-vbr,av1-cqp,' +
       'h264-manual,hevc-manual,av1-manual,' +
+      'h264-manual-stress,hevc-manual-stress,av1-manual-stress,' +
       'h264-gpu,hevc-gpu,av1-gpu,' +
       'h264-ratechange,hevc-ratechange,av1-ratechange,' +
       'h264-keyframes,hevc-keyframes,av1-keyframes,' +
@@ -205,6 +244,8 @@ export function parseArgs(argv) {
     l1t3NegativeControl: false,
     compareMf: false,
     allowNoHw: false,
+    sourceLoop: false,
+    clipsDir: null,
     logLevel: 2,
     navTimeoutSec: 20,
     timeoutSec: null,
@@ -216,6 +257,9 @@ export function parseArgs(argv) {
     force: false,
     keepProfile: false,
     pageExternal: null,
+    source: null,
+    sourceCapture: false,
+    contentHint: null,
     minPsnrDb: 24,
     maxMae: 9,
   };
@@ -286,6 +330,21 @@ export function parseArgs(argv) {
         break;
       case '--dump-bitstream':
         opts.dumpBitstream = need();
+        break;
+      case '--source':
+        opts.source = need();
+        break;
+      case '--source-capture':
+        opts.sourceCapture = true;
+        break;
+      case '--source-loop':
+        opts.sourceLoop = true;
+        break;
+      case '--clips-dir':
+        opts.clipsDir = need();
+        break;
+      case '--content-hint':
+        opts.contentHint = need();
         break;
       case '--format':
         opts.format = need();
@@ -380,7 +439,66 @@ export function parseArgs(argv) {
   if (opts.pageExternal && !/^https?:\/\//.test(opts.pageExternal)) {
     throw new Error('--page-external must be an http(s) URL');
   }
+  if (opts.contentHint !== null &&
+      !['motion', 'detail', 'text'].includes(opts.contentHint)) {
+    throw new Error('--content-hint must be motion, detail or text');
+  }
+  if (opts.sourceCapture && !opts.source) {
+    throw new Error('--source-capture needs --source');
+  }
+  if (opts.source) {
+    if (opts.pageExternal) {
+      throw new Error('--source needs the local page server (not --page-external)');
+    }
+    const unsupported = opts.codecs.filter((f) => !isSourceCapableFamily(f));
+    if (unsupported.length) {
+      console.warn(
+        `warning: --source: skipping families without a per-frame source path: ${unsupported.join(', ')}`,
+      );
+      opts.codecs = opts.codecs.filter(isSourceCapableFamily);
+      if (!opts.codecs.length) {
+        throw new Error('--source: none of the requested families can take a y4m source');
+      }
+    }
+  }
   return opts;
+}
+
+// --source: reads the clip header and replaces the resolution list and the
+// frame count with the clip's. A local .y4m path is used as-is; any other
+// value is a named clip from the clip manifest, downloaded from
+// media.xiph.org on first use and cached in the clips directory (see
+// lib/clips.mjs). --source-loop keeps --frames and cycles the clip instead
+// (frame i encodes clip frame i % clipFrames).
+async function applySource(opts) {
+  if (!opts.source) return;
+  let source = opts.source;
+  if (!source.endsWith('.y4m')) {
+    source = await ensureClip(
+      source,
+      opts.clipsDir || path.join(__dirname, 'clips'),
+    );
+  }
+  const info = await openY4m(source);
+  opts.source = source;
+  opts.sourceInfo = info;
+  opts.resolutions = [
+    { width: info.width, height: info.height, nick: `${info.width}x${info.height}` },
+  ];
+  if (opts.frames > info.frames && !opts.sourceLoop) {
+    console.warn(`warning: --source has ${info.frames} frames — clamping --frames ${opts.frames} (use --source-loop to cycle the clip instead)`);
+    opts.frames = info.frames;
+  } else if (opts.sourceLoop && opts.frames > info.frames) {
+    console.warn(
+      `note: --source-loop cycles the ${info.frames}-frame clip ${Math.ceil(opts.frames / info.frames)}x — ` +
+        'frame i encodes clip frame i % clipFrames (loop the clip likewise in offline ffmpeg comparisons)',
+    );
+  }
+  if (info.fps && Math.abs(info.fps - opts.fps) > 0.01) {
+    console.warn(
+      `warning: --source is ${info.fps.toFixed(2)} fps; its frames are encoded at --fps ${opts.fps}`,
+    );
+  }
 }
 
 // Kills every chrome.exe process whose command line references |userDataDir|
@@ -463,6 +581,14 @@ async function runLeg({
     '--enable-logging',
     `--log-file=${path.join(userDataDir, 'chrome_debug.log')}`,
     `--vmodule=*d3d12*=${opts.logLevel},*media_foundation_video_encode_accelerator_win*=3`,
+    // --source-capture: the clip plays through the fake capture device.
+    ...(opts.sourceInfo && opts.sourceCapture
+      ? [
+          '--use-fake-device-for-media-stream',
+          '--use-fake-ui-for-media-stream',
+          `--use-file-for-fake-video-capture=${path.resolve(opts.sourceInfo.file)}`,
+        ]
+      : []),
     // Headed but off-screen: a real GPU process is required for hardware
     // encode, so --headless must never be used here.
     '--window-position=-32000,-32000',
@@ -768,6 +894,7 @@ async function main() {
   let opts;
   try {
     opts = parseArgs(process.argv.slice(2));
+    await applySource(opts);
   } catch (e) {
     console.error(`error: ${e.message}`);
     process.exit(2);
@@ -833,6 +960,21 @@ async function main() {
   }
 
   const cases = buildCases(opts);
+  // --source / --content-hint apply to the encode matrix only (the
+  // resolution detection keeps probing with its own configs).
+  for (const c of cases) {
+    if (c.type) continue;
+    if (opts.sourceInfo) {
+      c.y4m = {
+        name: opts.sourceInfo.name,
+        capture: opts.sourceCapture,
+        loopFrames: opts.sourceLoop ? opts.sourceInfo.frames : null,
+      };
+    }
+    if (opts.contentHint) {
+      c.extraConfig = { ...c.extraConfig, contentHint: opts.contentHint };
+    }
+  }
   // Detection/stress defs run on the D3D12 leg only: with the D3D12 VEA
   // disabled the detection would fail and the stress cases would all SKIP,
   // and the MF comparison expects matrix-shaped rows. Each leg gets its
@@ -866,6 +1008,7 @@ async function main() {
     }
     const srv = await startPageServer({
       config: { cases: legCases, dumpBitstream: !!opts.dumpBitstream },
+      source: opts.sourceInfo,
     });
     return { pageUrl: srv.url, close: srv.close };
   };

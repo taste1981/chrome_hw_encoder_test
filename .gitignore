@@ -9,3 +9,5 @@ chrome_win64/
 *.tmp
 
 node_modules/
+# Named --source clip cache (downloaded on first use, see lib/clips.mjs).
+clips/

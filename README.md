@@ -1,4 +1,17 @@
-# D3D12 Video Encode Test Suite
+<div align="center">
+
+# 🎬 D3D12 Video Encode Test Suite
+
+**Driver-level validation for Chromium's D3D12 video encode accelerator** —
+deterministic encode → decode-back → pixel compare, attested from Chrome's
+GPU-process log so a silent MediaFoundation fallback cannot pass.
+
+[![Chrome](https://img.shields.io/badge/Chrome-%E2%89%A5%20158-blue?logo=googlechrome)](https://www.google.com/chrome/)
+[![Node](https://img.shields.io/badge/Node-%E2%89%A5%2022-green?logo=nodedotjs)](https://nodejs.org/)
+[![Windows](https://img.shields.io/badge/Windows%20only-0078D6?logo=windows)](#)
+[![License](https://img.shields.io/badge/license-BSD%203--Clause-lightgrey)](LICENSE)
+
+</div>
 
 A hardware video encoder test suite that validates **D3D12 video encode
 driver functionality** through an installed Chrome (≥ 158) using WebCodecs:
@@ -7,25 +20,40 @@ in the page, and attests from Chrome's GPU-process log that the D3D12 video
 encode accelerator — not the MediaFoundation fallback — did the encoding.
 No npm dependencies; Node.js ≥ 22 only.
 
-## Requirements
+---
+
+## 📚 Contents
+
+- [Requirements](#-requirements)
+- [Quick start](#-quick-start)
+- [The default run](#-the-default-run)
+- [Options](#-options)
+- [Not run by default](#-not-run-by-default)
+- [Report](#-report)
+- [Exit codes](#-exit-codes)
+- [CI wiring](#-ci-wiring)
+
+---
+
+## 🧰 Requirements
 
 - Windows with a desktop session and a GPU with D3D12 video encode support
   (RDP / service sessions report "environment has no hardware encode").
 - Chrome ≥ 158 and Node.js ≥ 22 (`run-tests.ps1` installs Node via winget
   when missing).
 
-## Usage
+---
 
-**Always pass the browser binary path with `--chrome`:**
+## 🚀 Quick start
 
 ```powershell
 node run-tests.mjs --chrome "C:\Program Files\Google\Chrome\Application\chrome.exe"
-node run-tests.mjs --chrome .\chrome_win64\chrome.exe --frames 120 --all
 ```
 
-If `--chrome` is omitted, the suite falls back to the `D3D12_CI_CHROME` /
-`CHROME_PATH` environment variables, then the registry and standard install
-paths.
+> [!NOTE]
+> **Always pass the browser binary with `--chrome`.** Without it the suite
+> falls back to the `D3D12_CI_CHROME` / `CHROME_PATH` environment variables,
+> then the registry and standard install paths.
 
 `run-tests.ps1` is the convenience entry point (bootstraps Node, cleans
 `results\`, runs the full matrix at 120 frames):
@@ -35,58 +63,166 @@ powershell .\run-tests.ps1
 powershell .\run-tests.ps1 --chrome "C:\path\to\chrome.exe" --exclude-hevc-rext
 ```
 
-### Options
+---
+
+## 🎯 The default run
+
+`node run-tests.mjs --chrome <path>` with no other options runs the
+**complete case matrix** below.
+
+| default | value |
+| --- | --- |
+| Resolutions | **720p + 1080p** (fixed-geometry groups noted below) |
+| Frames · fps | **30 · 30** (the `-resize` cases have a fixed 105-frame schedule) |
+| Bitrate mode | **constant** (CBR; `-vbr`/`-cqp` probe their own mode exactly) |
+| Quality floors | **24 dB PSNR · 9 MAE** — below-floor frames are a per-case **WARN** (reported, non-gating); encoding errors, decode failures and structural gates are **FAIL** |
+| Skips | unsupported configurations SKIP (e.g. a GPU without AV1 encoders skips the av1 families); `--require-all` turns SKIPs into FAILs |
+| Auto-enabled | the L1T3 feature gate and the experimental Web Platform features the `-l1t3`/`-manual` cases need |
+| Always included | one **resolution-detection** case per unique codec string (measures the advertised min/max, feeds the optional stress cases) |
+
+`<codec>` = `h264` / `hevc` / `av1` wherever listed.
+
+| 🗂️ group | families in the default run |
+| --- | --- |
+| 🎨 Base codecs | `h264`, `hevc`, `av1`, `hevc-10b420`, `hevc-10b422`, `hevc-10b444`, `av1-10b444`, `av1-8b444` |
+| 🖥️ Screen content | `<codec>-screen`, `av1-10b444-screen`, `av1-8b444-screen` (1080p only) |
+| ✂️ Cropped encoding | `h264`/`hevc`/`hevc-10b420` `-crop-mb/-offset/-both` (fixed geometries) |
+| 🔁 Crop from hardware decode | `h264`/`hevc`/`hevc-10b420` `-crop-hwdec` (hardware-decoded 640×480 frame, centered 480×360 crop — mirrors the Chromium webcodecs crop-encode GPU test) |
+| 📐 Scaled input | `h264`/`hevc`/`hevc-10b420` `-scale-up/-down` (input frames half/double the configured size; the accelerator must scale them) |
+| 🪜 Temporal scalability | `<codec>-l1t2`, `<codec>-l1t3` (plus report-only per-layer rates and quality lines, see [Report](#-report)) |
+| ↔️ Dynamic frame size | `<codec>-resize` (mid-stream size changes, fixed 105-frame schedule) |
+| 🎚️ Bitrate control modes | `<codec>-vbr`, `<codec>-cqp` (CBR is the base mode; exact-mode probing, no fallback) |
+| 🧭 Manual reference control | `<codec>-manual` (3-slot single-ref probe); `<codec>-manual-stress` (240-frame stream: L1T1/L1T2/L1T3 temporal-mode emulation plus non-temporal structures — max-refs ramp, all-slot round-robin, seeded random) |
+| 🖼️ GPU shared-image input | `<codec>-gpu` (decode-to-encode transcode) |
+| ⚙️ Rate reconfiguration | `<codec>-ratechange` (rate-only changes, no reinit; AV1 segments ≥ 2 s — its software RC needs ~1 s to converge, H.264/HEVC keep 20-frame segments) |
+| 🔑 Periodic keyframes | `<codec>-keyframes`, `h264`/`hevc` `-l1t3-keyframes` |
+| 🌈 HDR signaling | `hevc-hdr10` (BT.2020/PQ) |
+| 👥 Concurrent encoders | `<codec>-dual` (two simultaneous encoder instances) |
+
+---
+
+## 🔧 Options
 
 | option | meaning |
 | --- | --- |
 | `--chrome <path>` | **browser binary path (specify it)** |
-| `--codecs <list>` | families to run; `all` = every family (default: all) |
-| `--resolutions <list>` | `720p,1080p` or `WxH` pairs (default: 720p,1080p) |
-| `--frames <n>` · `--fps <n>` | frames per case · framerate (default: 30 · 30; the `-resize` cases have a fixed 105-frame schedule) |
-| `--bitrate-mode <m>` | `constant`/`variable` for the base families (default: constant) |
-| `--min-psnr <dB>` · `--max-mae <v>` | quality floors (default: 24 dB · 9) |
-| `--all` | every family plus `--stress-resolution`, both negative-control legs and the MF comparison |
-| `--stress-resolution` | detect each codec's supported-resolution range and encode 5 geometric stress points across it (starting at the driver's minimum, portrait-mirrored when in range) plus explicit odd-dimension points for 4:2:2/4:4:4 (4:4:4 odd on both axes, 4:2:2 odd height/even width) at both ends of the range; without `--all`, runs only the detection + stress cases |
-| `--resolution-map` | encode-verified per-codec supported-resolution map — probe grid, bisection-refined min/max-height curve, holes, and the encodable W×H frontier, reported in a dedicated map section; opt-in, not part of `--all` |
-| `--negative-control` | extra leg with the D3D12 VEA disabled |
-| `--l1t3-negative-control` | extra leg with the L1T3 feature gate disabled |
-| `--compare-mf` | informational MediaFoundation VEA A/B leg — per-case status, quality, bitrate, steady-state average per-frame encode time (mean output-chunk interval) and average submit→output latency (first 5 frames skipped from both) |
+| `--codecs <list>` | subset of families to run (default: the whole list above; `all` = every family) |
+| `--resolutions <list>` | `720p,1080p` or `WxH` pairs (default: `720p,1080p`) |
+| `--frames <n>` · `--fps <n>` | frames per case · framerate (default: `30` · `30`) |
+| `--bitrate-mode <m>` | `constant`/`variable` for the base families (default: `constant`) |
+| `--min-psnr <dB>` · `--max-mae <v>` | quality floors (default: `24` · `9`) |
 | `--exclude-hevc-rext` · `--exclude-crop` | drop those case groups |
 | `--require-all` | any SKIP becomes FAIL |
 | `--allow-no-hw` | no hardware encode → exit 3 instead of 1 |
 | `--disable-gpu-driver-bug-workarounds` | launch Chrome without its driver bug workarounds (off by default) |
-| `--dump-bitstream <dir>` | write each case's first keyframe — the whole stream for the `-l1t2`/`-l1t3` cases — to `<dir>\<case-id>.<codec>` (debug aid; runs are slower with it on) |
-| `--format html\|json` | report format (default: html) |
+| `--format html\|json` | report format (default: `html`) |
 | `--output <path>` | report path (default: `results\`) |
 
-## What the suite covers
+---
 
-| group | families |
+## 🔬 Not run by default
+
+Everything below is opt-in; the default run stays a single fast matrix.
+
+### ✅ `--all`
+
+Every family plus the optional legs: `--stress-resolution`, both
+negative-control legs and the MediaFoundation comparison. (The default
+`--codecs` list already contains every family, so `--all` mainly adds the
+legs.)
+
+### 📏 Resolution stress — `--stress-resolution`
+
+Detects each codec's supported-resolution range and encodes 5 geometric
+stress points across it (starting at the driver's minimum, portrait-mirrored
+when in range) plus explicit odd-dimension points for 4:2:2/4:4:4 (4:4:4
+odd on both axes, 4:2:2 odd height/even width) at both ends of the range.
+Without `--all` it runs ONLY the detection + stress cases:
+
+```powershell
+node run-tests.mjs --chrome <path> --stress-resolution
+```
+
+Stress points whose encode succeeded but whose verification decoder rejects
+the resolution (e.g. tiny HEVC) PASS with an encode-only note.
+
+### 🗺️ Resolution map — `--resolution-map`
+
+Encode-verified per-codec supported-resolution map — probe grid,
+bisection-refined min/max-height curve, interior holes, and the encodable
+W×H frontier, reported in a dedicated map section. Opt-in, NOT part of
+`--all`; map-only diagnostic mode (detection + map cases only):
+
+```powershell
+node run-tests.mjs --chrome <path> --resolution-map
+```
+
+### 🚨 Negative-control legs
+
+Verify the harness would catch a silent MediaFoundation fallback / a broken
+L1T3 gate by re-running with the D3D12 VEA disabled / the L1T3 feature gate
+disabled; both must produce the expected failures:
+
+```powershell
+node run-tests.mjs --chrome <path> --negative-control
+node run-tests.mjs --chrome <path> --l1t3-negative-control
+```
+
+### ⚖️ MediaFoundation A/B comparison — `--compare-mf`
+
+Informational MediaFoundation VEA leg alongside the D3D12 run — per-case
+status, quality, bitrate, steady-state average per-frame encode time (mean
+output-chunk interval) and average submit→output latency (first 5 frames
+skipped from both):
+
+```powershell
+node run-tests.mjs --chrome <path> --compare-mf
+```
+
+### 🎞️ Real-content source runs (the L1T3 BRC tests) — `--source`
+
+Encode real video-conferencing clips (camera / screen-share / game content)
+instead of the synthetic pattern. **Not part of the default run** — named
+clips are fetched from media.xiph.org on first use and cached locally:
+
+```powershell
+# Named clip: downloaded on first use (HTTP range), cached in .\clips\
+node run-tests.mjs --chrome <path> --source camera-720p --codecs h264
+node run-tests.mjs --chrome <path> --source screen-1080p --codecs h264-l1t3
+# Local clip: used as-is
+node run-tests.mjs --chrome <path> --source H:\clips\my_clip.y4m
+```
+
+Named clips: `camera-720p`, `camera-1080p`, `screen-720p`, `screen-1080p`,
+`game-720p`, `game-1080p` — 300 frames of 8-bit 4:2:0 at 30 fps; sources and
+derivations are listed in `lib\clips.mjs`. `--clips-dir <dir>` overrides the
+cache directory (default: `.\clips\`, gitignored).
+
+The clip sets the resolution (`--resolutions` is ignored) and caps
+`--frames` to its length. The in-page decode comparison is skipped (no
+regenerated source) — measure quality offline against the clip, e.g. with
+`--dump-bitstream` + ffmpeg. Only the h264/hevc/av1 base, `-l1t2`, `-l1t3`,
+`-keyframes`, `-l1t3-keyframes` and `-vbr` families take a per-frame source.
+
+| option | meaning |
 | --- | --- |
-| Base codecs | `h264`, `hevc`, `av1`, `hevc-10b420/10b422/10b444`, `av1-10b444`, `av1-8b444` (720p + 1080p) |
-| Screen content | `<codec>-screen` (1080p) |
-| Cropped encoding | `h264`/`hevc`/`hevc-10b420` `-crop-mb/-offset/-both` |
-| Crop from hardware decode | `h264`/`hevc`/`hevc-10b420` `-crop-hwdec` (hardware-decoded 640×480 frame, centered 480×360 crop — mirrors the Chromium webcodecs crop-encode GPU test) |
-| Scaled input | `h264`/`hevc`/`hevc-10b420` `-scale-up/-down` (input frames half/double the configured size; the accelerator must scale them) |
-| Temporal scalability | `<codec>-l1t2`, `<codec>-l1t3` (plus report-only per-layer rates, see below) |
-| Dynamic frame size | `<codec>-resize` (mid-stream size changes, 105-frame schedule) |
-| Bitrate control modes | `<codec>-vbr`, `<codec>-cqp` (CBR is the base mode) |
-| Manual reference control | `<codec>-manual` |
-| GPU shared-image input | `<codec>-gpu` (decode-to-encode transcode) |
-| Rate reconfiguration | `<codec>-ratechange` (rate-only changes, no reinit; AV1 segments ≥2 s — its software RC needs ~1 s to converge, H.264/HEVC keep 20-frame segments) |
-| Periodic keyframes | `<codec>-keyframes`, `h264`/`hevc` `-l1t3-keyframes` |
-| HDR signaling | `hevc-hdr10` (BT.2020/PQ) |
-| Concurrent encoders | `<codec>-dual` (two simultaneous encoder instances) |
-| Resolution detection | one per codec string, always on |
-| Resolution map | one per codec string, only with `--resolution-map` (probe-only scan of the supported-resolution region, incl. holes inside the advertised range) |
+| `--source-loop` | keep `--frames` instead of clamping and cycle the clip (frame i = clip frame i % clipFrames). Fine for structural stress, but **not for BRC measurement**: a short cycled clip is a periodic content signal that mimics a rate-control limit cycle, and the wrap seams force constant RC re-convergence |
+| `--source-capture` | feed the clip through Chrome's fake capture device (`--use-file-for-fake-video-capture`) and getUserMedia instead of the direct I420 feed: real-time capture pacing reaches the encoder; Chrome loops the file itself and frame alignment is lost |
 
-`<codec>` = `h264` / `hevc` / `av1` wherever listed. Unsupported
-configurations SKIP (they never fail unless `--require-all` is set) — e.g. a
-GPU without AV1 encoders skips the av1 families. The L1T3 feature gate and
-the experimental Web Platform features required by the `-l1t3`/`-manual`
-cases are enabled automatically on every run.
+### 💾 Bitstream dumps — `--dump-bitstream <dir>`
 
-## Report
+Debug aid: writes each case's first keyframe — the **whole stream** for the
+`-l1t2`/`-l1t3` and `-manual` cases, whose reference structure lives in the
+frames after the keyframe — to `<dir>\<case-id>.<codec>` (the extension
+matches the codec family). Runs are slower with it on:
+
+```powershell
+node run-tests.mjs --chrome <path> --codecs hevc-manual-stress --dump-bitstream .\dumps
+```
+
+---
+
+## 📊 Report
 
 Every run writes a self-contained **HTML report** — overall status first,
 then section-by-section case tables — plus the machine-readable **JSON twin**
@@ -112,7 +248,9 @@ encoded frames were measured (a case fails unless every encoded frame was
 decoded and measured), their mean PSNR, each layer's worst frame and the
 lowest PSNR of the T0-only subset.
 
-## Exit codes
+---
+
+## 🚪 Exit codes
 
 | code | meaning |
 | --- | --- |
@@ -132,7 +270,9 @@ remain FAIL. Resolution-stress points whose encode succeeded but whose
 verification decoder rejects the resolution (e.g. tiny HEVC) PASS with an
 encode-only note.
 
-## CI wiring example
+---
+
+## 🏭 CI wiring
 
 ```yaml
 - name: D3D12 encode driver check
@@ -142,6 +282,8 @@ encode-only note.
   with: { name: d3d12-encode-reports, path: '*.json' }
 ```
 
-## License
+---
+
+## 📄 License
 
 BSD 3-Clause — see [LICENSE](LICENSE).
