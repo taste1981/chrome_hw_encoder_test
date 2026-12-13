@@ -61,10 +61,12 @@ options:
                             control modes; exact-mode probing), -manual
                             (manual reference buffer control; needs
                             --enable-experimental-web-platform-features,
-                            which the harness always passes), -manual-stress
-                            (L1T1/L1T2/L1T3 temporal-mode emulation plus
-                            non-temporal structures: max-refs ramp, all-slot
-                            round-robin, seeded random), -gpu
+                            which the harness always passes; in the default
+                            run), -manual-stress (L1T1/L1T2/L1T3 temporal-mode
+                            emulation plus non-temporal structures: max-refs
+                            ramp, all-slot round-robin, seeded random; NOT in
+                            the default run — request it explicitly, see
+                            --manual-stress-phases/-frames/-max-slots), -gpu
                             (decode-to-encode transcode on the shared-image
                             input path), -ratechange (rate-only reconfigure,
                             no reinit) and -dual (two concurrent encoders)
@@ -179,6 +181,22 @@ options:
                             The D3D12 legs otherwise always enable
                             D3D12VideoEncodeAcceleratorL1T3 so the -l1t3 cases
                             run against the real path.
+  --manual-stress-phases <list>
+                            restrict the -manual-stress plans to a comma-separated
+                            subset of l1t1-emu,l1t2-emu,l1t3-emu,maxrefs,deeprobin,
+                            random. Bisection aid: a failed AV1 manual session can
+                            wedge the GPU process for the rest of the launch, so
+                            isolate one suspect phase per fresh run.
+  --manual-stress-frames <n> override the -manual-stress stream length (below the
+                            240 default). The seeded patterns are prefix-
+                            deterministic, so a shorter stream is the exact prefix
+                            of the full one — bisect a failing phase by frame
+                            count to find the minimal trigger.
+  --manual-stress-max-slots <n>
+                            cap the probe ladder at <n> slots instead of the
+                            observed capacity. The seeded random stream depends
+                            on the slot count, so bisecting a failure at a
+                            specific rung needs the ladder to START there.
   --compare-mf              third run with --enable-features=MediaFoundationVideoEncodeAccelerator
                             + --disable-features=D3D12VideoEncodeAccelerator (informational A/B:
                             per-case status/quality/bitrate, steady-state average per-frame
@@ -206,6 +224,10 @@ env:
 export function parseArgs(argv) {
   const opts = {
     chrome: null,
+    codecsExplicit: false,
+    manualStressPhases: null,
+    manualStressFrames: null,
+    manualStressMaxSlots: null,
     codecs:
       'h264,hevc,hevc-10b420,hevc-10b422,hevc-10b444,av1,av1-10b444,av1-8b444,' +
       'av1-screen,av1-10b444-screen,av1-8b444-screen,' +
@@ -222,7 +244,6 @@ export function parseArgs(argv) {
       'h264-resize,hevc-resize,av1-resize,' +
       'h264-vbr,h264-cqp,hevc-vbr,hevc-cqp,av1-vbr,av1-cqp,' +
       'h264-manual,hevc-manual,av1-manual,' +
-      'h264-manual-stress,hevc-manual-stress,av1-manual-stress,' +
       'h264-gpu,hevc-gpu,av1-gpu,' +
       'h264-ratechange,hevc-ratechange,av1-ratechange,' +
       'h264-keyframes,hevc-keyframes,av1-keyframes,' +
@@ -289,6 +310,7 @@ export function parseArgs(argv) {
         break;
       case '--codecs':
         opts.codecs = need();
+        opts.codecsExplicit = true;
         break;
       case '--resolutions':
         opts.resolutions = need();
@@ -324,6 +346,15 @@ export function parseArgs(argv) {
         break;
       case '--exclude-crop':
         opts.excludeCrop = true;
+        break;
+      case '--manual-stress-phases':
+        opts.manualStressPhases = need();
+        break;
+      case '--manual-stress-frames':
+        opts.manualStressFrames = int(need());
+        break;
+      case '--manual-stress-max-slots':
+        opts.manualStressMaxSlots = int(need());
         break;
       case '--output':
         opts.output = need();
@@ -407,6 +438,42 @@ export function parseArgs(argv) {
   }
 
   opts.codecs = parseCodecs(opts.codecs);
+  // Per-frame reference/update tracing for -manual-stress cases: only when
+  // the families were explicitly requested on the command line (a default
+  // or --all run stays quiet). The page then emits one console marker per
+  // encoded frame and records the full trace in the JSON report.
+  opts.manualStressTrace =
+    opts.codecsExplicit &&
+    opts.codecs.some((f) => f.endsWith('-manual-stress'));
+  // --manual-stress-phases: restrict the stress plans to a subset of the
+  // six phases (per-launch bisection — see the wedge note in test-page.js).
+  if (opts.manualStressPhases) {
+    const MANUAL_STRESS_PHASE_NAMES = [
+      'l1t1-emu',
+      'l1t2-emu',
+      'l1t3-emu',
+      'maxrefs',
+      'deeprobin',
+      'random',
+    ];
+    const wanted = new Set(opts.manualStressPhases.split(','));
+    const unknown = [...wanted].filter(
+      (p) => !MANUAL_STRESS_PHASE_NAMES.includes(p),
+    );
+    if (unknown.length) {
+      throw new Error(
+        `--manual-stress-phases: unknown phase(s) ${unknown.join(', ')} ` +
+          `(valid: ${MANUAL_STRESS_PHASE_NAMES.join(', ')})`,
+      );
+    }
+    opts.manualStressPhases = [...wanted];
+  }
+  if (opts.manualStressFrames !== null && opts.manualStressFrames < 2) {
+    throw new Error('--manual-stress-frames needs at least 2 frames');
+  }
+  if (opts.manualStressMaxSlots !== null && opts.manualStressMaxSlots < 2) {
+    throw new Error('--manual-stress-max-slots needs at least 2 slots');
+  }
   if (opts.excludeHevcRext) {
     opts.codecs = opts.codecs.filter(
       (f) => !f.startsWith('hevc-10b422') && !f.startsWith('hevc-10b444'),
@@ -751,6 +818,58 @@ async function runLeg({
                 `${id || '?'} ${status || '?'}`,
             );
           }
+        } else if (first.value === '__D3D12_ENC_CI_MANUAL_FRAME__') {
+          // Per-frame manual-reference trace (only with an explicit
+          // -manual-stress family in --codecs): one line per encoded frame
+          // showing the requested reference/update structure.
+          const a = params.args;
+          const id = a[1] && a[1].value;
+          const frame = a[2] && a[2].value;
+          const total = a[3] && a[3].value;
+          const phase = a[4] && a[4].value;
+          const phaseIdx = a[5] && a[5].value;
+          const key = a[6] && a[6].value;
+          const refs = a[7] && a[7].value;
+          const update = a[8] && a[8].value;
+          const slots = a[9] && a[9].value;
+          if (typeof id === 'string' && typeof frame === 'number') {
+            console.log(
+              `${mode === 'd3d12' ? '' : `(${mode}) `}` +
+                `${id} ${frame}/${total ?? '?'} ` +
+                `${phase || '?'}#${phaseIdx ?? '?'} ` +
+                `${key === 'K' ? 'K' : 'P'} ` +
+                `refs{${refs || ''}} -> ${update ?? '?'}` +
+                (typeof slots === 'number' ? `  [${slots} slots]` : ''),
+            );
+          }
+        } else if (first.value === '__D3D12_ENC_CI_MANUAL_ATTEMPT__') {
+          // A manual-stress probe attempt was rejected: print the rejection
+          // reason live so a stall (full-stream re-encode per retry, up to
+          // 60 s flush wait) explains itself on the console. failedAtFrame
+          // names the last submitted frame when the error event landed
+          // (null = surfaced at flush, failing frame unknown).
+          const a = params.args;
+          const id = a[1] && a[1].value;
+          const slots = a[2] && a[2].value;
+          const error = a[3] && a[3].value;
+          const failedAt = a[4] && a[4].value;
+          const total = a[5] && a[5].value;
+          const next = a[6] && a[6].value;
+          const at =
+            typeof failedAt === 'number'
+              ? ` at frame ${failedAt}/${total ?? '?'}`
+              : ' (surfaced at flush)';
+          const follow =
+            typeof next === 'number'
+              ? next === -2
+                ? ' (restarting ladder from 2)'
+                : ` (retrying at ${next})`
+              : ' (giving up)';
+          console.log(
+            `${mode === 'd3d12' ? '' : `(${mode}) `}` +
+              `${id || '?'} attempt@${slots ?? '?'} slots rejected: ` +
+              `${error || '?'}${at}${follow}`,
+          );
         }
       },
       sessionId,
@@ -1007,7 +1126,13 @@ async function main() {
       return { pageUrl: opts.pageExternal, close: async () => {} };
     }
     const srv = await startPageServer({
-      config: { cases: legCases, dumpBitstream: !!opts.dumpBitstream },
+      config: {
+        cases: legCases,
+        dumpBitstream: !!opts.dumpBitstream,
+        manualStressTrace: !!opts.manualStressTrace,
+        manualStressPhases: opts.manualStressPhases,
+        manualStressMaxSlots: opts.manualStressMaxSlots,
+      },
       source: opts.sourceInfo,
     });
     return { pageUrl: srv.url, close: srv.close };

@@ -92,7 +92,7 @@ powershell .\run-tests.ps1 --chrome "C:\path\to\chrome.exe" --exclude-hevc-rext
 | 🪜 Temporal scalability | `<codec>-l1t2`, `<codec>-l1t3` (plus report-only per-layer rates and quality lines, see [Report](#-report)) |
 | ↔️ Dynamic frame size | `<codec>-resize` (mid-stream size changes, fixed 105-frame schedule) |
 | 🎚️ Bitrate control modes | `<codec>-vbr`, `<codec>-cqp` (CBR is the base mode; exact-mode probing, no fallback) |
-| 🧭 Manual reference control | `<codec>-manual` (3-slot single-ref probe); `<codec>-manual-stress` (240-frame stream: L1T1/L1T2/L1T3 temporal-mode emulation plus non-temporal structures — max-refs ramp, all-slot round-robin, seeded random) |
+| 🧭 Manual reference control | `<codec>-manual` (3-slot single-ref probe) — the `-manual-stress` stream is opt-in, see [Manual reference stress](#-manual-reference-stress) |
 | 🖼️ GPU shared-image input | `<codec>-gpu` (decode-to-encode transcode) |
 | ⚙️ Rate reconfiguration | `<codec>-ratechange` (rate-only changes, no reinit; AV1 segments ≥ 2 s — its software RC needs ~1 s to converge, H.264/HEVC keep 20-frame segments) |
 | 🔑 Periodic keyframes | `<codec>-keyframes`, `h264`/`hevc` `-l1t3-keyframes` |
@@ -117,6 +117,9 @@ powershell .\run-tests.ps1 --chrome "C:\path\to\chrome.exe" --exclude-hevc-rext
 | `--disable-gpu-driver-bug-workarounds` | launch Chrome without its driver bug workarounds (off by default) |
 | `--format html\|json` | report format (default: `html`) |
 | `--output <path>` | report path (default: `results\`) |
+| `--manual-stress-phases <list>` | restrict the `-manual-stress` plans to a subset of `l1t1-emu,l1t2-emu,l1t3-emu,maxrefs,deeprobin,random` (bisection aid) |
+| `--manual-stress-frames <n>` | override the `-manual-stress` stream length (below the 240 default; the seeded plans are prefix-deterministic, so a shorter stream is the exact prefix of the full one) |
+| `--manual-stress-max-slots <n>` | cap the probe ladder at `n` slots instead of the advertised capacity (bisection aid) |
 
 ---
 
@@ -128,8 +131,67 @@ Everything below is opt-in; the default run stays a single fast matrix.
 
 Every family plus the optional legs: `--stress-resolution`, both
 negative-control legs and the MediaFoundation comparison. (The default
-`--codecs` list already contains every family, so `--all` mainly adds the
-legs.)
+`--codecs` list contains every family except the `-manual-stress` stream,
+so `--all` adds that plus the legs.)
+
+### 🧭 Manual reference stress
+
+Opt-in, 240-frame stream per case (3 codecs × resolutions): drives the
+manual reference buffer API (`scalabilityMode: 'manual'` +
+`referenceBuffers`/`updateBuffer`) through six phases —
+
+- **l1t1-emu / l1t2-emu / l1t3-emu** — the SVC L1T1/L1T2/L1T3 temporal
+  structures driven through the manual API (per-phase keyframes, T0
+  self-reference, T1/T2 hierarchical references).
+- **maxrefs** — reference-count ramp: frame *i* references slots 0..i-1
+  and updates slot *i*, ending in a frame referencing every other slot.
+- **deeprobin** — a warm-up ramp that explicitly updates every slot once,
+  then cycles where every frame references all other slots and updates
+  the next.
+- **random** — seeded PRNG (deterministic across runs): arbitrary update
+  slots and random non-empty reference subsets, keyframe every
+  4×capacity frames.
+
+**Reference discipline.** Every reference targets a slot the app
+explicitly updated, listed in ascending slot order (the SVC-path
+convention). An AV1 keyframe refreshes every DPB slot (0xFF), so
+referencing any other slot right after it is spec-valid — but both
+vendors' drivers mishandle references to slots they did not register
+through an explicit update, and the Intel DDI additionally mis-maps
+non-ascending reference indices. The stress plans stay within the shapes
+every driver handles, so failures flag real defects, not app
+edge-cases. (The driver-defect shapes remain reachable through the
+standalone repro pages in `taste1981/samples`:
+`intel-av1-manual-keyframe-repro`, `nv-manual-ltr-repro`,
+`hevc-l1t3-nv-rps-repro`.)
+
+**Probe ladder.** The suite settles on the encoder's real buffer count,
+then probes: the full advertised capacity first; if it fails, the ladder
+restarts from 2 slots and ASCENDS, stopping at the first failure — the
+failing rung is always the last, so a wedged GPU process never damages a
+later rung. An init/creation-class failure aborts the ladder with a wedge
+note. Every attempt is recorded (`manual.attempts[]` with the rejection
+error and the last submitted frame when the error event landed; the
+console prints one `attempt@N slots rejected: …` line per rung).
+
+**Per-frame trace.** When a `-manual-stress` family is requested
+explicitly on the command line, every encoded frame is traced: the
+console prints one line per frame (`<case> <frame>/<total> <phase>#<idx>
+K|P refs{…} -> <update> [N slots]`), the JSON report carries the full
+`manual.trace`, and the HTML report shows a run-compressed per-phase
+trace block. (Default and `--all` runs stay quiet.)
+
+**Bisection aids.** A failing stress stream can be shrunk per launch —
+the seeded plans are prefix-deterministic:
+
+```powershell
+# one phase only
+node run-tests.mjs --chrome <path> --codecs av1-manual-stress --manual-stress-phases random
+# the first 8 frames of the plan (exact prefix of the full stream)
+node run-tests.mjs --chrome <path> --codecs av1-manual-stress --manual-stress-phases random --manual-stress-frames 8
+# start the ladder at 4 slots instead of the advertised capacity
+node run-tests.mjs --chrome <path> --codecs av1-manual-stress --manual-stress-max-slots 4
+```
 
 ### 📏 Resolution stress — `--stress-resolution`
 
