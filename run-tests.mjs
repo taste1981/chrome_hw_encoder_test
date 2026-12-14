@@ -197,6 +197,13 @@ options:
                             observed capacity. The seeded random stream depends
                             on the slot count, so bisecting a failure at a
                             specific rung needs the ladder to START there.
+  --manual-stress-burst     submit the stress stream as one continuous burst
+                            (the old default). The default is serial: each
+                            frame is submitted only after the previous
+                            frame's output has come back, so the per-frame
+                            succeed/fail console lines name the TRUE failing
+                            frame (a burst-mode error event lands several
+                            submits later and misattributes the failure).
   --compare-mf              third run with --enable-features=MediaFoundationVideoEncodeAccelerator
                             + --disable-features=D3D12VideoEncodeAccelerator (informational A/B:
                             per-case status/quality/bitrate, steady-state average per-frame
@@ -228,6 +235,7 @@ export function parseArgs(argv) {
     manualStressPhases: null,
     manualStressFrames: null,
     manualStressMaxSlots: null,
+    manualStressSerial: true,
     codecs:
       'h264,hevc,hevc-10b420,hevc-10b422,hevc-10b444,av1,av1-10b444,av1-8b444,' +
       'av1-screen,av1-10b444-screen,av1-8b444-screen,' +
@@ -355,6 +363,9 @@ export function parseArgs(argv) {
         break;
       case '--manual-stress-max-slots':
         opts.manualStressMaxSlots = int(need());
+        break;
+      case '--manual-stress-burst':
+        opts.manualStressSerial = false;
         break;
       case '--output':
         opts.output = need();
@@ -820,8 +831,10 @@ async function runLeg({
           }
         } else if (first.value === '__D3D12_ENC_CI_MANUAL_FRAME__') {
           // Per-frame manual-reference trace (only with an explicit
-          // -manual-stress family in --codecs): one line per encoded frame
-          // showing the requested reference/update structure.
+          // -manual-stress family in --codecs): one line per frame RESULT,
+          // showing the requested reference/update structure and whether
+          // the frame produced output ('succeed') or died with the
+          // attempt ('fail').
           const a = params.args;
           const id = a[1] && a[1].value;
           const frame = a[2] && a[2].value;
@@ -831,15 +844,29 @@ async function runLeg({
           const key = a[6] && a[6].value;
           const refs = a[7] && a[7].value;
           const update = a[8] && a[8].value;
-          const slots = a[9] && a[9].value;
+          const status = a[9] && a[9].value;
           if (typeof id === 'string' && typeof frame === 'number') {
             console.log(
               `${mode === 'd3d12' ? '' : `(${mode}) `}` +
                 `${id} ${frame}/${total ?? '?'} ` +
                 `${phase || '?'}#${phaseIdx ?? '?'} ` +
                 `${key === 'K' ? 'K' : 'P'} ` +
-                `refs{${refs || ''}} -> ${update ?? '?'}` +
-                (typeof slots === 'number' ? `  [${slots} slots]` : ''),
+                `refs{${refs || ''}} -> ${update ?? '?'} ` +
+                `${status || '?'}`,
+            );
+          }
+        } else if (first.value === '__D3D12_ENC_CI_MANUAL_PLAN__') {
+          // One plan-start line per manual-stress attempt: the slot count
+          // is announced here once instead of on every frame line.
+          const a = params.args;
+          const id = a[1] && a[1].value;
+          const slots = a[2] && a[2].value;
+          const frames = a[3] && a[3].value;
+          if (typeof id === 'string' && typeof slots === 'number') {
+            console.log(
+              `${mode === 'd3d12' ? '' : `(${mode}) `}` +
+                `${id} attempt@${slots} slots: ${frames ?? '?'}-frame plan` +
+                `  [${slots} slots]`,
             );
           }
         } else if (first.value === '__D3D12_ENC_CI_MANUAL_ATTEMPT__') {
@@ -1132,6 +1159,7 @@ async function main() {
         manualStressTrace: !!opts.manualStressTrace,
         manualStressPhases: opts.manualStressPhases,
         manualStressMaxSlots: opts.manualStressMaxSlots,
+        manualStressSerial: !!opts.manualStressSerial,
       },
       source: opts.sourceInfo,
     });

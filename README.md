@@ -120,6 +120,7 @@ powershell .\run-tests.ps1 --chrome "C:\path\to\chrome.exe" --exclude-hevc-rext
 | `--manual-stress-phases <list>` | restrict the `-manual-stress` plans to a subset of `l1t1-emu,l1t2-emu,l1t3-emu,maxrefs,deeprobin,random` (bisection aid) |
 | `--manual-stress-frames <n>` | override the `-manual-stress` stream length (below the 240 default; the seeded plans are prefix-deterministic, so a shorter stream is the exact prefix of the full one) |
 | `--manual-stress-max-slots <n>` | cap the probe ladder at `n` slots instead of the advertised capacity (bisection aid) |
+| `--manual-stress-burst` | submit the stress stream as one continuous burst (default is serial: each frame waits for the previous frame's output, so the succeed/fail lines name the true failing frame) |
 
 ---
 
