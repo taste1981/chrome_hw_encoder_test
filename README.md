@@ -118,7 +118,7 @@ powershell .\run-tests.ps1 --chrome "C:\path\to\chrome.exe" --exclude-hevc-rext
 | `--format html\|json` | report format (default: `html`) |
 | `--output <path>` | report path (default: `results\`) |
 | `--manual-stress-phases <list>` | restrict the `-manual-stress` plans to a subset of `l1t1-emu,l1t2-emu,l1t3-emu,maxrefs,deeprobin,random` (bisection aid) |
-| `--manual-stress-frames <n>` | override the `-manual-stress` stream length (below the 240 default; the seeded plans are prefix-deterministic, so a shorter stream is the exact prefix of the full one) |
+| `--manual-stress-frames <n>` | override the `-manual-stress` stream length (below the 500 default; the seeded plans are prefix-deterministic, so a shorter stream is the exact prefix of the full one) |
 | `--manual-stress-max-slots <n>` | cap the probe ladder at `n` slots instead of the advertised capacity (bisection aid) |
 | `--manual-stress-burst` | submit the stress stream as one continuous burst (default is serial: each frame waits for the previous frame's output, so the succeed/fail lines name the true failing frame) |
 
@@ -137,7 +137,7 @@ so `--all` adds that plus the legs.)
 
 ### 🧭 Manual reference stress
 
-Opt-in, 240-frame stream per case (3 codecs × resolutions): drives the
+Opt-in, 500-frame stream per case (3 codecs × resolutions): drives the
 manual reference buffer API (`scalabilityMode: 'manual'` +
 `referenceBuffers`/`updateBuffer`) through six phases —
 
@@ -161,7 +161,12 @@ vendors' drivers mishandle references to slots they did not register
 through an explicit update, and the Intel DDI additionally mis-maps
 non-ascending reference indices. The stress plans stay within the shapes
 every driver handles, so failures flag real defects, not app
-edge-cases. (The driver-defect shapes remain reachable through the
+edge-cases. The generated plan is self-checked against this discipline
+before any frame is submitted — a reference to a slot not updated by an
+earlier frame since the most recent keyframe (a frame's own update does
+not count: the reference list resolves before the recon write) aborts
+the case naming the offending phase/frame/slot. (The driver-defect
+shapes remain reachable through the
 standalone repro pages in `taste1981/samples`:
 `intel-av1-manual-keyframe-repro`, `nv-manual-ltr-repro`,
 `hevc-l1t3-nv-rps-repro`.)

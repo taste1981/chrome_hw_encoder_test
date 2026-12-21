@@ -188,7 +188,7 @@ options:
                             wedge the GPU process for the rest of the launch, so
                             isolate one suspect phase per fresh run.
   --manual-stress-frames <n> override the -manual-stress stream length (below the
-                            240 default). The seeded patterns are prefix-
+                            500 default). The seeded patterns are prefix-
                             deterministic, so a shorter stream is the exact prefix
                             of the full one — bisect a failing phase by frame
                             count to find the minimal trigger.
