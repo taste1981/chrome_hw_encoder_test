@@ -79,9 +79,11 @@ options:
                             -resize cases have a fixed 105-frame schedule)
   --fps <n>                 framerate, clamped to 30     (default: 30)
   --bitrate-mode <m>        constant|variable            (default: constant —
-                            the mode of the base families; the -vbr/-cqp
-                            families always probe exactly their own mode,
-                            'quantizer' is only exercised via -cqp)
+                            every case probes exactly its configured mode
+                            with no fallback: the -vbr/-cqp families always
+                            probe their own mode regardless, 'quantizer' is
+                            only exercised via -cqp; an unsupported mode
+                            SKIPs the case)
   --bitrate <bps>           override per-resolution bitrate defaults
   --min-psnr <dB>           per-frame PSNR floor         (default: 24; crop
                             cases cap the steady-state floor at 21 — their
